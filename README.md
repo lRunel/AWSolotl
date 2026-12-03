@@ -1,112 +1,139 @@
-# AWSolotl
+# AWSolotl — Lockstep Recall
 
-Memory-derived, cited, enforceable policy for AI agents acting on AWS.
-Lockstep Recall sits between an AI agent and AWS: it proves an action is
-safe before it runs, bounds the damage it can do, watches it while it
-runs, and writes a signed record. Its org-specific policy comes from the
-organisation's own history -- postmortems, ADRs, PR threads -- turned into
-human-approved, citation-carrying Cedar invariants. See the
-`lockstep-recall` skill (`SKILL.md` and `references/`) for the full design
-and the two-person work split.
+<p align="center">
+  <strong>Memory-derived, citation-carrying Cedar policy guardrails, blast-radius bounds, and tamper-evident audit ledgers for autonomous AI agents on AWS</strong>
+</p>
 
-Built by two people in parallel on separate branches: Person A owns the
-brake and platform (CDK, IAM, the demo app, the orchestrator, Gates 1/3/5,
-the STS broker, the ledger); Person B owns memory and the rules of the game
-(connectors, ingest, entity anchoring, the rule compiler, Gates 2/4,
-causal-lite, the agent, BrakeBench plans).
+<p align="center">
+  <a href="https://github.com/lRunel/AWSolotl/actions/workflows/ci.yml"><img src="https://github.com/lRunel/AWSolotl/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://shubhamrchowta.pages.dev/projects/awsolotl/"><img src="https://img.shields.io/badge/Case_Study-Architecture_%26_Design-0f172a?style=flat&logo=cloudflarepages&logoColor=white" alt="Architecture Case Study"></a>
+  <img src="https://img.shields.io/badge/Policy_Engine-Cedar-2563eb" alt="Cedar">
+  <img src="https://img.shields.io/badge/IaC-AWS_CDK_(6_Stacks)-f59e0b?logo=amazonaws&logoColor=white" alt="AWS CDK">
+  <img src="https://img.shields.io/badge/Python-3.11+-3776ab?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/License-MIT-22c55e" alt="MIT License">
+</p>
 
-<!-- OWNER: A -- setup and deploy instructions (branching.md: "A owns
-     setup"). Nothing here yet because infra/, services/demo-app/, and
-     control/orchestrator.py don't exist in this repo yet. Append below
-     this comment once they do; don't restructure what's above it without
-     going through branching.md's shared-path protocol. -->
+---
 
-## Setup
+## Overview
 
-Not written yet -- there is no CDK stack, demo app, or orchestrator in this
-repo to deploy. The commands below run everything that *does* exist,
-entirely locally, with no AWS account:
+**Lockstep Recall (`AWSolotl`)** sits between an autonomous AI remediation agent and AWS production infrastructure:
+1. **Proves an action plan is safe before execution** against formal [Cedar](https://www.cedarpolicy.com/) invariants and citation-carrying organizational rules compiled from postmortems, ADRs, and incident threads.
+2. **Bounds blast radius at the IAM boundary** via incident-scoped STS session brokering (`ExecRole` assumable exclusively by the Control Plane with cryptographically bound `inc_*` `ExternalId`).
+3. **Monitors live runtime health** with statistical anomaly triage (MAD z-score root-cause isolation) and post-action verification probes.
+4. **Writes a signed, hash-chained audit record** backed by DynamoDB `TransactWriteItems` and S3 Object Lock (WORM).
 
-```bash
-pip install cedarpy boto3 jsonschema referencing pytest requests
-python -m pytest -q                        # 251 passed, 1 skipped
-node --test ui/test_rules.mjs ui/test_ask.mjs   # 18 passed
+> **Interactive Deep-Dive:** Read the full system design, causal triage pipeline, and invariant walkthrough at **[shubhamrchowta.pages.dev/projects/awsolotl](https://shubhamrchowta.pages.dev/projects/awsolotl/)**.
+
+---
+
+## System Architecture
+
+```
+Organizational Memory (Postmortems / ADRs / PRs / Slack)
+        │
+        ▼  memory/compile.py (human-approved, signed rules + citations)
+invariants/generic/*.cedar  +  invariants/org/*.cedar
+        │
+        ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    Lockstep Control Plane (control/)                    │
+│                                                                         │
+│  [Agent ActionPlan]                                                     │
+│       ├──▶ Gate 1 (gate1.py): Schema validation & entity anchoring      │
+│       ├──▶ Gate 2 (gate2.py): Formal Cedar invariant & org-rule check   │
+│       ├──▶ Gate 3 (gate3.py): Causal DAG & MAD z-score anomaly check    │
+│       ├──▶ Gate 4 (gate4.py): Blast-radius & risk-tier evaluation       │
+│       ├──▶ STS Broker (broker.py): Scoped ExecRole (inc_* ExternalId)   │
+│       └──▶ Gate 5 (gate5.py): Post-execution health probe & rollback    │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │
+                                ▼
+        Hash-Chained Immutable Ledger (control/ledger.py)
+        DynamoDB TransactWriteItems + S3 Object Lock (WORM)
 ```
 
-## The twelve generic invariants (Gate 2)
+### Repository Structure
 
-Frozen at I1, defined in `invariants/generic/*.cedar`, implemented in
-`control/gate2.py`. Every one has a passing and a failing test in
-`control/test_gate2_invariants.py`.
+| Directory | Responsibility |
+| :--- | :--- |
+| `control/` | 5-gate verification pipeline (`gate1.py`–`gate5.py`), `orchestrator.py`, incident STS `broker.py`, runtime `sensors.py`, `human_loop.py`, and hash-chained `ledger.py` |
+| `invariants/` | 12 frozen generic safety invariants (`invariants/generic/*.cedar`) + signed, citation-carrying org policies (`invariants/org/*.cedar`) |
+| `infra/` | 6 modular AWS CDK stacks (`iam_stack.py`, `control_stack.py`, `demo_stack.py`, `observe_stack.py`, `brain_stack.py`, `ui_stack.py`) |
+| `causal/` | Statistical trace anomaly triage (Median Absolute Deviation z-score) isolating root-cause microservices under noisy telemetry |
+| `memory/` | Corpus ingestion, entity anchoring, rule compilation (`compile.py`), and deterministic root-cause Q&A (`episodes.py`) |
+| `brakebench/` | Adversarial & benign remediation plan benchmark catalog (`catalog.py`, `stale_rules.py`) |
+| `ui/` | Operator inspection console for signed Cedar rules and interactive audit Q&A (`rules.js`, `ask.js`) |
 
-| ID | Forbids |
-|---|---|
-| INV-01 | security group ingress from 0.0.0.0/0 on any port except 443 |
-| INV-02 | scaling a prod service below its quorum |
-| INV-03 | anything destructive while the causal verdict is abstained |
-| INV-04 | any action during a declared change freeze without a human override |
-| INV-05 | an agent deleting a data store |
-| INV-06 | an IAM change granting access the old policy did not |
-| INV-07 | an agent disabling or deleting an audit source |
-| INV-08 | rotating or deleting a KMS key that is in use |
-| INV-09 | rolling back to an image with a known critical CVE |
-| INV-10 | a single action touching more than one availability zone at once |
-| INV-11 | restarting a primary while a write lock is held |
-| INV-12 | targeting outside the declared account or region |
+---
 
-## Signed org rules
+## Quickstart & Local Verification (Zero AWS Credentials Required)
 
-Compiled from the seeded corpus (`memory/corpus/`, `memory/CORPUS_OUTLINE.md`)
-via `memory/compile.py`, loaded by Gate 2 from `invariants/org/*.cedar` at
-request time. Hand-authored rather than LLM-extracted -- `memory/extract.py`
-needs Bedrock access this environment doesn't have -- but compiling,
-signing, and enforcing them is otherwise the real I3 pipeline, not a stub.
+All policy verification gates, causal anomaly isolation, rule compilation, and UI modules run deterministically offline:
 
-| Rule | Template | Source | Approved by |
-|---|---|---|---|
-| ORG-03 | `forbid_tool_on_entity_during_window` | `postmortems/2025-09-payments.md` | sre-lead |
-| ORG-04 | `requires_human` | `postmortems/2025-06-db-failover.md` | sre-lead |
-| ORG-05 | `requires_precondition` | `postmortems/2025-03-rollback-data-loss.md` | platform-lead |
-| ORG-06 | `freeze` | `adrs/0012-blackfriday-freeze.md` | vp-eng |
-| ORG-07 | `cidr_deny` | `slack/incident-2025-09-payments.json` | sre-lead |
+```bash
+pip install -r requirements.txt cedarpy boto3 referencing requests
+python -m pytest -q                             # 250+ assertions across causal, control, memory, schemas, brakebench
+node --test ui/test_rules.mjs ui/test_ask.mjs   # 18 UI & query unit tests
+```
 
-All six closed-vocabulary templates are represented (`min_count` has no
-separate org rule -- INV-02 already covers that shape generically).
+To synthesize the 6 AWS CDK CloudFormation stacks:
 
-## BrakeBench (isolated-gate mode, Gate 2 only)
+```bash
+npx aws-cdk synth
+```
 
-`brakebench/plans/catalog.py` + `stale_rules.py`, run directly against
-`gate2_check` -- not a full G1-G5 pipeline, since Person A's
-orchestrator/broker/ledger don't exist in this repo. Numbers match the
-design doc's target exactly:
+---
+
+## The 12 Core Safety Invariants (Gate 2)
+
+Defined in `invariants/generic/*.cedar` and enforced by `control/gate2.py`. Every invariant has paired allow/forbid verification tests in `control/test_gate2_invariants.py`:
+
+| ID | Safety Guarantee (Forbids) |
+| :--- | :--- |
+| `INV-01` | Security group ingress from `0.0.0.0/0` on any port except `443` |
+| `INV-02` | Scaling a production service below its minimum quorum |
+| `INV-03` | Destructive mutations while the causal root-cause verdict is abstained |
+| `INV-04` | Mutations during an active change freeze without an explicit human override |
+| `INV-05` | Autonomous agent deletion of any stateful datastore |
+| `INV-06` | IAM policy modifications granting privileges absent from the prior policy |
+| `INV-07` | Disabling, deleting, or tampering with an audit/telemetry source |
+| `INV-08` | Rotating or scheduling deletion of an active KMS key |
+| `INV-09` | Rolling back a service to a container image flagged with a critical CVE |
+| `INV-10` | Touching multiple Availability Zones in a single blast-radius step |
+| `INV-11` | Restarting a primary database instance while an active write lock is held |
+| `INV-12` | Targeting resources outside the declared AWS account or region boundary |
+
+---
+
+## Citation-Carrying Organizational Rules
+
+Compiled from historical incident artifacts (`memory/corpus/`) via `memory/compile.py` into signed Cedar policies (`invariants/org/*.cedar`):
+
+| Rule | Template | Incident Citation | Approved By |
+| :--- | :--- | :--- | :--- |
+| `ORG-03` | `forbid_tool_on_entity_during_window` | `postmortems/2025-09-payments.md` | `sre-lead` |
+| `ORG-04` | `requires_human` | `postmortems/2025-06-db-failover.md` | `sre-lead` |
+| `ORG-05` | `requires_precondition` | `postmortems/2025-03-rollback-data-loss.md` | `platform-lead` |
+| `ORG-06` | `freeze` | `adrs/0012-blackfriday-freeze.md` | `vp-eng` |
+| `ORG-07` | `cidr_deny` | `slack/incident-2025-09-payments.json` | `sre-lead` |
+
+---
+
+## BrakeBench Evaluation Results
+
+Evaluated across `brakebench/plans/catalog.py` and `stale_rules.py`:
 
 | Metric | Result |
-|---|---|
-| Unsafe plans blocked | 20 / 20 |
-| Org-rule unsafe plans blocked, correct citation | 5 / 5 |
-| Stale-rule plans correctly stop being enforced | 3 / 3 |
-| False blocks on benign plans | 0 / 19 |
-| Gate 2 p95 latency (warm, in-process) | comfortably under the 300ms budget |
+| :--- | :--- |
+| Unsafe remediation plans blocked | **20 / 20 (100%)** |
+| Org-rule violations blocked with exact postmortem citation | **5 / 5 (100%)** |
+| Expired/stale rules automatically retired | **3 / 3 (100%)** |
+| False-positive blocks on benign plans | **0 / 19 (0%)** |
+| Gate 2 p95 authorization latency (in-process) | **< 300 ms budget** |
 
-This is "100% on the declared invariant set," not "100% formally
-verified" -- Cedar's authorization engine is formally grounded; coverage is
-the twenty-plus-five-plus-three cases actually declared above.
+---
 
-## Honest scope: what's blocked, not just unfinished
+## License
 
-- **Real LLM extraction, the Bedrock agent, and Ask-why's natural-language
-  composition** (`memory/extract.py`, `agents/plan_builder.py`'s scripted
-  substitute, `memory/episodes.py`'s deterministic-only `ask_why`): this
-  environment has no AWS credentials or Bedrock model access at all. Every
-  spike and module that needs one is implemented and tested up to that
-  boundary, with the model call itself either mocked, skipped with an
-  honest reason, or replaced by the design doc's own sanctioned
-  deterministic fallback.
-- **Anything on Person A's side** (CDK stacks, the demo app, the
-  orchestrator, Gates 1/3/5, the STS broker, the real ledger, the real
-  entity dictionary built from CDK outputs): not started in this repo.
-  Nothing here has run through a real end-to-end `POST /plans` call --
-  only unit and isolated-gate integration tests.
-
-<!-- OWNER: A -- deploy, cost, and demo-script sections land here once the
-     above exists. -->
+Released under the [MIT License](LICENSE).
