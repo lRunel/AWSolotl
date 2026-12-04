@@ -1,4 +1,4 @@
-# AWSolotl — Lockstep Recall
+# AWSolotl: Lockstep Recall
 
 <p align="center">
   <strong>Memory-derived, citation-carrying Cedar policy guardrails, blast-radius bounds, and tamper-evident audit ledgers for autonomous AI agents on AWS</strong>
@@ -57,7 +57,7 @@ invariants/generic/*.cedar  +  invariants/org/*.cedar
 
 | Directory | Responsibility |
 | :--- | :--- |
-| `control/` | 5-gate verification pipeline (`gate1.py`–`gate5.py`), `orchestrator.py`, incident STS `broker.py`, runtime `sensors.py`, `human_loop.py`, and hash-chained `ledger.py` |
+| `control/` | 5-gate verification pipeline (`gate1.py` to `gate5.py`), `orchestrator.py`, incident STS `broker.py`, runtime `sensors.py`, `human_loop.py`, and hash-chained `ledger.py` |
 | `invariants/` | 12 frozen generic safety invariants (`invariants/generic/*.cedar`) + signed, citation-carrying org policies (`invariants/org/*.cedar`) |
 | `infra/` | 6 modular AWS CDK stacks (`iam_stack.py`, `control_stack.py`, `demo_stack.py`, `observe_stack.py`, `brain_stack.py`, `ui_stack.py`) |
 | `causal/` | Statistical trace anomaly triage (Median Absolute Deviation z-score) isolating root-cause microservices under noisy telemetry |
