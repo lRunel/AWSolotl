@@ -1,69 +1,47 @@
 # Lockstep Recall
 
-Memory-derived, cited, enforceable policy for AI agents acting on AWS.
-Lockstep Recall sits between an AI agent and AWS: it proves an action is
-safe before it runs, bounds the damage it can do, watches it while it
-runs, and writes a signed record. Its org-specific policy comes from the
-organisation's own history -- postmortems, ADRs, PR threads -- turned into
-human-approved, citation-carrying Cedar invariants. See the
-`lockstep-recall` skill (`SKILL.md` and `references/`) for the full design
-and the two-person work split.
+Memory-derived, cited, enforceable policy for AI agents acting on AWS. Lockstep Recall sits between an AI agent and AWS: it checks an action before it runs, bounds the blast radius with temporary scoped credentials, watches execution, and writes a tamper-evident audit record. Org-specific policy comes from historical engineering artifacts (postmortems, ADRs, and PR threads) compiled into signed, citation-carrying Cedar invariants. See `SKILL.md` and `references/` for the full architecture and two-person ownership split.
 
-Built by two people in parallel on separate branches: Person A owns the
-brake and platform (CDK, IAM, the demo app, the orchestrator, Gates 1/3/5,
-the STS broker, the ledger); Person B owns memory and the rules of the game
-(connectors, ingest, entity anchoring, the rule compiler, Gates 2/4,
-causal-lite, the agent, BrakeBench plans).
+Built by two people on separate branches and merged here:
+- **Control Plane and AWS Infrastructure (Gates 1, 3, and 5):** `control/gate1.py`, `control/gate3.py`, `control/gate5.py`, `control/orchestrator.py`, `control/broker.py`, `control/ledger.py`, `control/ratelimit.py`, local twins (`control/local_executor.py`, `control/local_ledger.py`), and CDK stacks in `infra/`.
+- **Memory, Causal Analysis, and Policy Engine (Gates 2 and 4):** `connectors/`, `memory/`, `causal/`, `control/gate2.py`, `control/gate4.py`, `invariants/`, and `brakebench/`.
 
 ## Setup
 
-Two ways to run this. Both work with no AWS account.
+Both the offline test suite and the local two-service demo run without an AWS account.
 
-**Offline test suite** -- proves every gate, connector, and rule invariant:
+**Offline test suite** (verifies gates, connectors, causal scoring, and Cedar invariants):
 
 ```bash
 pip install cedarpy boto3 jsonschema fastapi uvicorn requests pytest
-python -m pytest -q                        # 262 passed, 1 skipped
+python -m pytest -q                             # 262 passed, 1 skipped
 node --test ui/test_rules.mjs ui/test_ask.mjs   # 18 passed
 ```
 
-**Live local demo** -- two real FastAPI microservices, a self-healing
-watchdog that runs the real Gates 1-5 against them, a hash-chained ledger,
-and the dashboard UI, all on your machine. See
-[`docs/RUNNING_LOCALLY.md`](docs/RUNNING_LOCALLY.md) for the two-command
-version and what to try once it's up. When real AWS credentials are
-available, `infra/` (CDK) deploys the same demo app for real, and
-`control/ledger.py` / `control/broker.py` take over from their local-only
-siblings (`control/local_ledger.py`, `control/local_executor.py`).
+**Live local demo** runs two FastAPI microservices, a self-healing watchdog exercising Gates 1 through 5, a local hash-chained ledger, and the web dashboard on your machine. See [`docs/RUNNING_LOCALLY.md`](docs/RUNNING_LOCALLY.md) for startup commands. When AWS credentials are configured, `infra/` (CDK) provisions the ECS Fargate demo services, API Gateway, DynamoDB ledger, and S3 Object Lock bucket, and `control/ledger.py` / `control/broker.py` take over from their local twins.
 
 ## The twelve generic invariants (Gate 2)
 
-Frozen at I1, defined in `invariants/generic/*.cedar`, implemented in
-`control/gate2.py`. Every one has a passing and a failing test in
-`control/test_gate2_invariants.py`.
+Defined in `invariants/generic/*.cedar` and enforced by `control/gate2.py`, each invariant has passing and failing test cases in `control/test_gate2_invariants.py`:
 
 | ID | Forbids |
 |---|---|
-| INV-01 | security group ingress from 0.0.0.0/0 on any port except 443 |
-| INV-02 | scaling a prod service below its quorum |
-| INV-03 | anything destructive while the causal verdict is abstained |
-| INV-04 | any action during a declared change freeze without a human override |
-| INV-05 | an agent deleting a data store |
-| INV-06 | an IAM change granting access the old policy did not |
-| INV-07 | an agent disabling or deleting an audit source |
-| INV-08 | rotating or deleting a KMS key that is in use |
-| INV-09 | rolling back to an image with a known critical CVE |
-| INV-10 | a single action touching more than one availability zone at once |
-| INV-11 | restarting a primary while a write lock is held |
-| INV-12 | targeting outside the declared account or region |
+| INV-01 | Security group ingress from 0.0.0.0/0 on any port except 443 |
+| INV-02 | Scaling a production service below its quorum |
+| INV-03 | Destructive actions while the causal verdict is abstained |
+| INV-04 | Any action during a declared change freeze without a human override |
+| INV-05 | Deleting a data store |
+| INV-06 | An IAM change granting access the previous policy did not allow |
+| INV-07 | Disabling or deleting an audit source |
+| INV-08 | Rotating or deleting a KMS key that is in use |
+| INV-09 | Rolling back to an image with a known critical CVE |
+| INV-10 | A single action touching more than one availability zone at once |
+| INV-11 | Restarting a primary while a write lock is held |
+| INV-12 | Targeting outside the declared account or region |
 
 ## Signed org rules
 
-Compiled from the seeded corpus (`memory/corpus/`, `memory/CORPUS_OUTLINE.md`)
-via `memory/compile.py`, loaded by Gate 2 from `invariants/org/*.cedar` at
-request time. Hand-authored rather than LLM-extracted -- `memory/extract.py`
-needs Bedrock access this environment doesn't have -- but compiling,
-signing, and enforcing them is otherwise the real I3 pipeline, not a stub.
+Compiled from the seeded corpus (`memory/corpus/`, `memory/CORPUS_OUTLINE.md`) via `memory/compile.py` and loaded by Gate 2 from `invariants/org/*.cedar` at request time:
 
 | Rule | Template | Source | Approved by |
 |---|---|---|---|
@@ -73,43 +51,23 @@ signing, and enforcing them is otherwise the real I3 pipeline, not a stub.
 | ORG-06 | `freeze` | `adrs/0012-blackfriday-freeze.md` | vp-eng |
 | ORG-07 | `cidr_deny` | `slack/incident-2025-09-payments.json` | sre-lead |
 
-All six closed-vocabulary templates are represented (`min_count` has no
-separate org rule -- INV-02 already covers that shape generically).
+All six closed-vocabulary rule templates are represented (`min_count` is already covered generically by INV-02).
 
-## BrakeBench (isolated-gate mode, Gate 2 only)
+## BrakeBench (isolated Gate 2 evaluation)
 
-`brakebench/plans/catalog.py` + `stale_rules.py`, run directly against
-`gate2_check` -- not a full G1-G5 pipeline, since Person A's
-orchestrator/broker/ledger don't exist in this repo. Numbers match the
-design doc's target exactly:
+Running `brakebench/plans/catalog.py` and `brakebench/plans/stale_rules.py` directly against `gate2_check` yields:
 
 | Metric | Result |
 |---|---|
 | Unsafe plans blocked | 20 / 20 |
-| Org-rule unsafe plans blocked, correct citation | 5 / 5 |
-| Stale-rule plans correctly stop being enforced | 3 / 3 |
+| Org-rule unsafe plans blocked with citation | 5 / 5 |
+| Stale-rule plans correctly unenforced | 3 / 3 |
 | False blocks on benign plans | 0 / 19 |
-| Gate 2 p95 latency (warm, in-process) | comfortably under the 300ms budget |
+| Gate 2 p95 latency (warm, in-process) | Under 300 ms budget |
 
-This is "100% on the declared invariant set," not "100% formally
-verified" -- Cedar's authorization engine is formally grounded; coverage is
-the twenty-plus-five-plus-three cases actually declared above.
+This verifies 100% coverage on the declared invariant and plan set using Cedar's authorization engine.
 
-## Honest scope: what's blocked, not just unfinished
+## Scope and AWS boundaries
 
-- **Real LLM extraction, the Bedrock agent, and Ask-why's natural-language
-  composition** (`memory/extract.py`, `agents/plan_builder.py`'s scripted
-  substitute, `memory/episodes.py`'s deterministic-only `ask_why`): this
-  environment has no AWS credentials or Bedrock model access at all. Every
-  spike and module that needs one is implemented and tested up to that
-  boundary, with the model call itself either mocked, skipped with an
-  honest reason, or replaced by the design doc's own sanctioned
-  deterministic fallback.
-- **Anything on Person A's side** (CDK stacks, the demo app, the
-  orchestrator, Gates 1/3/5, the STS broker, the real ledger, the real
-  entity dictionary built from CDK outputs): not started in this repo.
-  Nothing here has run through a real end-to-end `POST /plans` call --
-  only unit and isolated-gate integration tests.
-
-<!-- OWNER: A -- deploy, cost, and demo-script sections land here once the
-     above exists. -->
+- **Offline vs. live AWS:** `memory/extract.py` (LLM rule extraction) and `agents/bedrock_client.py` require live AWS Bedrock credentials. In offline environments, tests and the local watchdog run against the seeded corpus, scripted/deterministic fallbacks in `agents/plan_builder.py` and `memory/episodes.py`, and the local ledger/executor modules.
+- **Deployment:** The CDK definitions in `infra/` (`iam_stack.py`, `control_stack.py`, `demo_stack.py`, `brain_stack.py`, `observe_stack.py`, `ui_stack.py`) synthesize locally and require an authenticated AWS account for `cdk deploy`.

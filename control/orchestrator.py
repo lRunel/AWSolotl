@@ -22,12 +22,8 @@ def lambda_handler(event, context):
     plan_id = plan.get("id", "unknown")
     action_id = action.get("id", "unknown")
 
-    # Run Gates 1-5. Gate 2 and Gate 4 export their check function under a
-    # gate-specific name (gate2_check, gate4_score) rather than `check`, so
-    # each gate needs its own entry point rather than a uniform attribute
-    # lookup -- calling `.check` uniformly here used to raise AttributeError
-    # on every real (non-stub) run and was never caught because nothing
-    # exercises this Lambda handler end to end yet.
+    # Gate 2 and Gate 4 expose gate2_check and gate4_score rather than check,
+    # so dispatch each gate explicitly.
     gate_checks = [
         (gate1.check, "G1"),
         (gate2.gate2_check, "G2"),
